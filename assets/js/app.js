@@ -5,7 +5,8 @@ let statusChartInstance = null;
 let sheetChartInstance = null;
 
 function setStatus(msg) {
-  document.getElementById('statusInfo').textContent = msg;
+  const el = document.getElementById('statusInfo');
+  if (el) el.textContent = msg;
 }
 
 document.querySelectorAll('.nav-btn').forEach(btn => {
@@ -13,8 +14,10 @@ document.querySelectorAll('.nav-btn').forEach(btn => {
     document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
     const tab = btn.dataset.tab;
-    document.getElementById('tab-dashboard').style.display = tab === 'dashboard' ? 'block' : 'none';
-    document.getElementById('tab-upload').style.display = tab === 'upload' ? 'block' : 'none';
+    const dashEl = document.getElementById('tab-dashboard');
+    const uploadEl = document.getElementById('tab-upload');
+    if (dashEl) dashEl.style.display = tab === 'dashboard' ? 'block' : 'none';
+    if (uploadEl) uploadEl.style.display = tab === 'upload' ? 'block' : 'none';
   });
 });
 
@@ -62,8 +65,10 @@ function renderCharts(items) {
   }
 }
 
-async function openReviewModal(index) {
-  const item = latestResults[index];
+async function openReviewModal(recordIdOrIndex) {
+  const item = typeof recordIdOrIndex === 'number'
+    ? latestResults[recordIdOrIndex]
+    : latestResults.find(r => (r.record_id && r.record_id === recordIdOrIndex) || (r.validation_id && r.validation_id === recordIdOrIndex));
   if (!item) return;
 
   document.getElementById('revValidationId').value = item.validation_id || '';
@@ -104,190 +109,230 @@ async function openReviewModal(index) {
 }
 
 function closeReviewModal() {
-  document.getElementById('reviewModal').style.display = 'none';
+  const modal = document.getElementById('reviewModal');
+  if (modal) modal.style.display = 'none';
 }
 
-document.getElementById('btnCloseModal').addEventListener('click', closeReviewModal);
-document.getElementById('btnCancelModal').addEventListener('click', closeReviewModal);
+const btnCloseModal = document.getElementById('btnCloseModal');
+if (btnCloseModal) btnCloseModal.addEventListener('click', closeReviewModal);
 
-document.getElementById('reviewForm').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  try {
-    setStatus('Menyimpan review & koreksi...');
-    const res = await ApiClient.call('save_review', {
-      validation_id: document.getElementById('revValidationId').value,
-      record_id: document.getElementById('revRecordId').value,
-      followup_status: document.getElementById('revFollowupStatus').value,
-      override_movement: document.getElementById('revOverrideMovement').value,
-      corrected_commodity: document.getElementById('revCorrectedCommodity').value.trim(),
-      corrected_volume: document.getElementById('revCorrectedVolume').value,
-      corrected_unit: document.getElementById('revCorrectedUnit').value.trim(),
-      notes: document.getElementById('revNotes').value.trim(),
-      user: { user_id: 'PETUGAS-01', email: 'supervisor@bbkhit-kaltim.go.id', role: 'Supervisor' }
-    });
-    if (!res.success) throw new Error(res.message);
+const btnCancelModal = document.getElementById('btnCancelModal');
+if (btnCancelModal) btnCancelModal.addEventListener('click', closeReviewModal);
 
-    closeReviewModal();
-    await loadResults();
-    setStatus(`Tersimpan (${res.data.review_id} • ${res.data.followup_status}).`);
-  } catch (err) {
-    alert(err.message);
-    setStatus('Gagal menyimpan review');
-  }
-});
-
-document.getElementById('excelFileInput').addEventListener('change', async (e) => {
-  const file = e.target.files[0];
-  if (!file) return;
-  currentFileName = file.name;
-
-  const buffer = await file.arrayBuffer();
-  const workbook = XLSX.read(buffer, { type: 'array' });
-  parsedSheetsPayload = {};
-  let summaryText = [];
-
-  window.APP_CONFIG.sheets.forEach(sheetName => {
-    const ws = workbook.Sheets[sheetName];
-    if (!ws) return;
-    const matrix = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
-    const headers = matrix[window.APP_CONFIG.headerRowIndex - 1] || [];
-    const dataRows = matrix.slice(window.APP_CONFIG.dataStartRowIndex - 1);
-
-    const mapped = dataRows.map((row, i) => {
-      const obj = { item_seq: i + 1 };
-      headers.forEach((h, cIdx) => {
-        if (h) obj[String(h).trim()] = row[cIdx];
+const reviewForm = document.getElementById('reviewForm');
+if (reviewForm) {
+  reviewForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      setStatus('Menyimpan review & koreksi...');
+      const res = await ApiClient.call('save_review', {
+        validation_id: document.getElementById('revValidationId').value,
+        record_id: document.getElementById('revRecordId').value,
+        followup_status: document.getElementById('revFollowupStatus').value,
+        override_movement: document.getElementById('revOverrideMovement').value,
+        corrected_commodity: document.getElementById('revCorrectedCommodity').value.trim(),
+        corrected_volume: document.getElementById('revCorrectedVolume').value,
+        corrected_unit: document.getElementById('revCorrectedUnit').value.trim(),
+        notes: document.getElementById('revNotes').value.trim(),
+        user: { user_id: 'PETUGAS-01', email: 'supervisor@bbkhit-kaltim.go.id', role: 'Supervisor' }
       });
-      obj.application_number = obj['No. Aju'] || obj['Nomor Pengajuan'] || obj['NO_AJU'] || row[1] || '';
-      obj.application_date = obj['Tanggal'] || obj['Tgl Pengajuan'] || row[2] || '';
-      obj.origin_country = obj['Negara Asal'] || row[5] || '';
-      obj.origin_region = obj['Daerah Asal'] || row[6] || '';
-      obj.destination_country = obj['Negara Tujuan'] || row[7] || '';
-      obj.destination_region = obj['Daerah Tujuan'] || row[8] || '';
-      obj.input_classification = obj['Klasifikasi'] || obj['Kategori'] || row[10] || '';
-      obj.commodity_name = obj['Komoditas'] || obj['Nama Komoditas'] || row[11] || '';
-      obj.hs_code = obj['Kode HS'] || obj['HS Code'] || row[12] || '';
-      obj.net_weight = obj['Netto'] || obj['Berat Bersih'] || row[15] || 0;
-      obj.volume = obj['Volume'] || row[16] || 0;
-      obj.unit = obj['Satuan'] || row[17] || 'KG';
-      obj.goods_value = obj['Harga Barang'] || obj['Nilai Barang'] || row[18] || 0;
-      obj.actual_tariff = obj['Tarif Aktual'] || obj['PNBP Aktual'] || '';
-      return obj;
-    }).filter(r => r.application_number || r.commodity_name);
+      if (!res.success) throw new Error(res.message);
 
-    parsedSheetsPayload[sheetName] = mapped;
-    summaryText.push(`${sheetName}: ${mapped.length} baris (kolom header: ${headers.length})`);
-  });
-
-  document.getElementById('previewArea').innerHTML = `<strong>File:</strong> ${file.name}<br/>${summaryText.join(' | ')}`;
-});
-
-document.getElementById('btnProcessUpload').addEventListener('click', async () => {
-  try {
-    if (!Object.keys(parsedSheetsPayload).length) {
-      alert('Pilih file .xlsx dengan sheet DOKEL, DOMAS, EKSPOR, atau IMPOR terlebih dahulu.');
-      return;
-    }
-    setStatus('Mengunggah data dan menjalankan validasi...');
-    const upRes = await ApiClient.call('upload_excel', {
-      fileName: currentFileName,
-      sheets: parsedSheetsPayload
-    });
-    if (!upRes.success) throw new Error(upRes.message);
-
-    const valRes = await ApiClient.call('run_validation', {
-      batch_id: upRes.data.batch_id
-    });
-    if (!valRes.success) throw new Error(valRes.message);
-
-    await loadResults();
-    document.querySelector('[data-tab="dashboard"]').click();
-    setStatus(`Selesai validasi batch ${upRes.data.batch_id}`);
-  } catch (err) {
-    alert(err.message);
-    setStatus('Gagal memproses');
-  }
-});
-
-document.getElementById('btnInitDb').addEventListener('click', async () => {
-  try {
-    setStatus('Menginisialisasi 20 worksheet database...');
-    const res = await ApiClient.call('init_db', {});
-    if (!res.success) throw new Error(res.message);
-    setStatus(`Database siap (${res.data.initialized_sheets} worksheet).`);
-  } catch (err) {
-    alert(err.message);
-  }
-});
-
-document.getElementById('btnExportXlsx').addEventListener('click', () => {
-  if (!latestResults.length) return alert('Belum ada data untuk diekspor.');
-  const ws = XLSX.utils.json_to_sheet(latestResults);
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, 'Hasil_Validasi');
-  XLSX.writeFile(wb, 'KARANTINA_CHECK_Hasil_Validasi.xlsx');
-});
-
-document.getElementById('btnExportPdf').addEventListener('click', () => {
-  if (!latestResults.length) return alert('Belum ada data untuk diekspor ke PDF.');
-  const { jsPDF } = window.jspdf;
-  const doc = new jsPDF({ orientation: 'landscape' });
-
-  doc.setFontSize(14);
-  doc.text('LAPORAN VALIDASI KLASIFIKASI & TARIF PNBP — KARANTINA CHECK', 14, 15);
-  doc.setFontSize(9);
-  doc.text('BBKHIT Kalimantan Timur • Acuan: PMK No. 27 Tahun 2024', 14, 21);
-
-  let y = 30;
-  latestResults.forEach((it, idx) => {
-    const line = `${idx + 1}. [${it.overall_status}] ${it.application_number || '-'} | ${it.worksheet_source || '-'} | ${it.commodity_name || '-'} | Rekom: ${it.movement_expected || '-'} | PNBP: Rp${Number(it.expected_pnbp || 0).toLocaleString('id-ID')} | Tindak Lanjut: ${it.followup_status || 'Open'}`;
-    doc.text(line, 14, y);
-    y += 6;
-    if (y > 190) {
-      doc.addPage();
-      y = 20;
+      closeReviewModal();
+      await loadResults();
+      setStatus(`Tersimpan (${res.data.review_id} • ${res.data.followup_status}).`);
+    } catch (err) {
+      alert(err.message);
+      setStatus('Gagal menyimpan review');
     }
   });
+}
 
-  doc.save('KARANTINA_CHECK_Laporan_Validasi.pdf');
-});
+const excelFileInput = document.getElementById('excelFileInput');
+if (excelFileInput) {
+  excelFileInput.addEventListener('change', async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    currentFileName = file.name;
+
+    const buffer = await file.arrayBuffer();
+    const workbook = XLSX.read(buffer, { type: 'array' });
+    parsedSheetsPayload = {};
+    const summaryText = [];
+
+    window.APP_CONFIG.sheets.forEach(sheetName => {
+      const ws = workbook.Sheets[sheetName];
+      if (!ws) return;
+      const matrix = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
+      const headers = matrix[window.APP_CONFIG.headerRowIndex - 1] || [];
+      const dataRows = matrix.slice(window.APP_CONFIG.dataStartRowIndex - 1);
+
+      const mapped = dataRows.map((row, i) => {
+        const obj = { item_seq: i + 1 };
+        headers.forEach((h, cIdx) => {
+          if (h) obj[String(h).trim()] = row[cIdx];
+        });
+        obj.application_number = obj['No. Aju'] || obj['Nomor Pengajuan'] || obj['NO_AJU'] || row[1] || '';
+        obj.application_date = obj['Tanggal'] || obj['Tgl Pengajuan'] || row[2] || '';
+        obj.origin_country = obj['Negara Asal'] || row[5] || '';
+        obj.origin_region = obj['Daerah Asal'] || row[6] || '';
+        obj.destination_country = obj['Negara Tujuan'] || row[7] || '';
+        obj.destination_region = obj['Daerah Tujuan'] || row[8] || '';
+        obj.input_classification = obj['Klasifikasi'] || obj['Kategori'] || row[10] || '';
+        obj.commodity_name = obj['Komoditas'] || obj['Nama Komoditas'] || row[11] || '';
+        obj.hs_code = obj['Kode HS'] || obj['HS Code'] || row[12] || '';
+        obj.net_weight = obj['Netto'] || obj['Berat Bersih'] || row[15] || 0;
+        obj.volume = obj['Volume'] || row[16] || 0;
+        obj.unit = obj['Satuan'] || row[17] || 'KG';
+        obj.goods_value = obj['Harga Barang'] || obj['Nilai Barang'] || row[18] || 0;
+        obj.actual_tariff = obj['Tarif Aktual'] || obj['PNBP Aktual'] || '';
+        return obj;
+      }).filter(r => r.application_number || r.commodity_name);
+
+      parsedSheetsPayload[sheetName] = mapped;
+      summaryText.push(`${sheetName}: ${mapped.length} baris (kolom header: ${headers.length})`);
+    });
+
+    const previewArea = document.getElementById('previewArea');
+    if (previewArea) {
+      previewArea.innerHTML = `<strong>File:</strong> ${file.name}<br/>${summaryText.join(' | ')}`;
+    }
+  });
+}
+
+const btnProcessUpload = document.getElementById('btnProcessUpload');
+if (btnProcessUpload) {
+  btnProcessUpload.addEventListener('click', async () => {
+    try {
+      if (!Object.keys(parsedSheetsPayload).length) {
+        alert('Pilih file .xlsx dengan sheet DOKEL, DOMAS, EKSPOR, atau IMPOR terlebih dahulu.');
+        return;
+      }
+      setStatus('Mengunggah data dan menjalankan validasi...');
+      const upRes = await ApiClient.call('upload_excel', {
+        fileName: currentFileName,
+        sheets: parsedSheetsPayload
+      });
+      if (!upRes.success) throw new Error(upRes.message);
+
+      const valRes = await ApiClient.call('run_validation', {
+        batch_id: upRes.data.batch_id
+      });
+      if (!valRes.success) throw new Error(valRes.message);
+
+      await loadResults();
+      const dashTab = document.querySelector('[data-tab="dashboard"]');
+      if (dashTab) dashTab.click();
+      setStatus(`Selesai validasi batch ${upRes.data.batch_id}`);
+    } catch (err) {
+      alert(err.message);
+      setStatus('Gagal memproses');
+    }
+  });
+}
+
+const btnInitDb = document.getElementById('btnInitDb');
+if (btnInitDb) {
+  btnInitDb.addEventListener('click', async () => {
+    try {
+      setStatus('Menginisialisasi 20 worksheet database...');
+      const res = await ApiClient.call('init_db', {});
+      if (!res.success) throw new Error(res.message);
+      setStatus(`Database siap (${res.data.initialized_sheets} worksheet).`);
+    } catch (err) {
+      alert(err.message);
+    }
+  });
+}
+
+const btnExportXlsx = document.getElementById('btnExportXlsx');
+if (btnExportXlsx) {
+  btnExportXlsx.addEventListener('click', () => {
+    if (!latestResults.length) return alert('Belum ada data untuk diekspor.');
+    const ws = XLSX.utils.json_to_sheet(latestResults);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Hasil_Validasi');
+    XLSX.writeFile(wb, 'KARANTINA_CHECK_Hasil_Validasi.xlsx');
+  });
+}
+
+const btnExportPdf = document.getElementById('btnExportPdf');
+if (btnExportPdf) {
+  btnExportPdf.addEventListener('click', () => {
+    if (!latestResults.length) return alert('Belum ada data untuk diekspor ke PDF.');
+    const { jsPDF } = window.jspdf;
+    const doc = new jsPDF({ orientation: 'landscape' });
+
+    doc.setFontSize(14);
+    doc.text('LAPORAN VALIDASI KLASIFIKASI & TARIF PNBP — KARANTINA CHECK', 14, 15);
+    doc.setFontSize(9);
+    doc.text('BBKHIT Kalimantan Timur • Acuan: PMK No. 27 Tahun 2024', 14, 21);
+
+    let y = 30;
+    latestResults.forEach((it, idx) => {
+      const line = `${idx + 1}. [${it.overall_status}] ${it.application_number || '-'} | ${it.worksheet_source || '-'} | ${it.commodity_name || '-'} | Rekom: ${it.movement_expected || '-'} | PNBP: Rp${Number(it.expected_pnbp || 0).toLocaleString('id-ID')} | Tindak Lanjut: ${it.followup_status || 'Open'}`;
+      doc.text(line, 14, y);
+      y += 6;
+      if (y > 190) {
+        doc.addPage();
+        y = 20;
+      }
+    });
+
+    doc.save('KARANTINA_CHECK_Laporan_Validasi.pdf');
+  });
+}
 
 async function loadResults() {
   const res = await ApiClient.call('get_results', {}, 'GET');
-  if (!res.success) return;
+  if (!res || !res.success) return;
   latestResults = res.data.items || [];
 
-  let hijau = 0, merah = 0, kuning = 0;
+  let hijau = 0;
+  let merah = 0;
+  let kuning = 0;
   const tbody = document.getElementById('resultsBody');
-  tbody.innerHTML = '';
+  if (tbody) {
+    tbody.innerHTML = '';
 
-  latestResults.forEach((item, idx) => {
-    if (item.overall_status === 'HIJAU') hijau++;
-    else if (item.overall_status === 'MERAH') merah++;
-    else kuning++;
+    latestResults.forEach((item, idx) => {
+      if (item.overall_status === 'HIJAU') hijau++;
+      else if (item.overall_status === 'MERAH') merah++;
+      else kuning++;
 
-    const tr = document.createElement('tr');
-    tr.innerHTML = `
-      <td>${item.application_number || '-'}</td>
-      <td>${item.worksheet_source || '-'}</td>
-      <td>${item.commodity_name || '-'}</td>
-      <td>${item.movement_expected || '-'}</td>
-      <td>Rp${Number(item.tariff_reference || 0).toLocaleString('id-ID')}</td>
-      <td>Rp${Number(item.expected_pnbp || 0).toLocaleString('id-ID')}</td>
-      <td><span class="badge badge-${item.overall_status}">${item.overall_status}</span></td>
-      <td><strong>${item.followup_status || 'Open'}</strong></td>
-      <td><button class="btn" style="padding:5px 10px; font-size:0.78rem;" onclick="openReviewModal(${idx})">Detail &amp; Review</button></td>
-    `;
-    tbody.appendChild(tr);
-  });
+      const lookupKey = item.record_id || item.validation_id || idx;
+      const safeKey = typeof lookupKey === 'number' ? lookupKey : `'${String(lookupKey).replace(/'/g, "\\'")}'`;
 
-  document.getElementById('kpiTotal').textContent = latestResults.length;
-  document.getElementById('kpiHijau').textContent = hijau;
-  document.getElementById('kpiMerah').textContent = merah;
-  document.getElementById('kpiKuning').textContent = kuning;
+      const tr = document.createElement('tr');
+      tr.innerHTML = `
+        <td>${item.application_number || '-'}</td>
+        <td>${item.worksheet_source || '-'}</td>
+        <td>${item.commodity_name || '-'}</td>
+        <td>${item.movement_expected || '-'}</td>
+        <td>Rp${Number(item.tariff_reference || 0).toLocaleString('id-ID')}</td>
+        <td>Rp${Number(item.expected_pnbp || 0).toLocaleString('id-ID')}</td>
+        <td><span class="badge badge-${item.overall_status}">${item.overall_status}</span></td>
+        <td><strong>${item.followup_status || 'Open'}</strong></td>
+        <td><button class="btn" style="padding:5px 10px; font-size:0.78rem;" onclick="openReviewModal(${safeKey})">Detail &amp; Review</button></td>
+      `;
+      tbody.appendChild(tr);
+    });
+  }
+
+  const kpiTotal = document.getElementById('kpiTotal');
+  const kpiHijau = document.getElementById('kpiHijau');
+  const kpiMerah = document.getElementById('kpiMerah');
+  const kpiKuning = document.getElementById('kpiKuning');
+
+  if (kpiTotal) kpiTotal.textContent = latestResults.length;
+  if (kpiHijau) kpiHijau.textContent = hijau;
+  if (kpiMerah) kpiMerah.textContent = merah;
+  if (kpiKuning) kpiKuning.textContent = kuning;
 
   renderCharts(latestResults);
 }
 
 loadResults().catch(() => {});
-```[cite: 1, 2]
+```[cite: 5]
+
+Setelah file `app.js` ini disimpan, silakan uji buka halaman di browser lalu beri tahu apakah masih ada error di Console atau jika Anda ingin lanjut menambah fitur filter tabel / master data.
