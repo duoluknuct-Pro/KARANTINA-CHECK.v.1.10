@@ -3,6 +3,9 @@ let currentFileName = '';
 let latestResults = [];
 let statusChartInstance = null;
 let sheetChartInstance = null;
+let isUploadingProcess = false;
+let isSavingReview = false;
+let isInitializingDb = false;
 
 function setStatus(msg) {
   const el = document.getElementById('statusInfo');
@@ -92,7 +95,7 @@ async function openReviewModal(recordIdOrIndex) {
 
   try {
     const histRes = await ApiClient.call('get_review_history', { record_id: item.record_id }, 'GET');
-    if (histRes.success) {
+    if (histRes && histRes.success && histRes.data) {
       const revs = histRes.data.reviews || [];
       const corrs = histRes.data.corrections || [];
       const revHtml = revs.length
@@ -102,6 +105,8 @@ async function openReviewModal(recordIdOrIndex) {
         ? '<br/><strong>Log Koreksi Field:</strong><br/>' + corrs.map(c => `• ${c.field_name}: "${c.old_value}" → "${c.applied_value}" (${c.corrected_by})`).join('<br/>')
         : '';
       document.getElementById('modalHistoryList').innerHTML = revHtml + corrHtml;
+    } else {
+      document.getElementById('modalHistoryList').textContent = 'Belum ada riwayat.';
     }
   } catch (err) {
     document.getElementById('modalHistoryList').textContent = 'Gagal memuat riwayat.';
@@ -123,6 +128,11 @@ const reviewForm = document.getElementById('reviewForm');
 if (reviewForm) {
   reviewForm.addEventListener('submit', async (e) => {
     e.preventDefault();
+    if (isSavingReview) return;
+    isSavingReview = true;
+    const submitBtn = reviewForm.querySelector('button[type="submit"]');
+    if (submitBtn) submitBtn.disabled = true;
+
     try {
       setStatus('Menyimpan review & koreksi...');
       const res = await ApiClient.call('save_review', {
@@ -136,7 +146,7 @@ if (reviewForm) {
         notes: document.getElementById('revNotes').value.trim(),
         user: { user_id: 'PETUGAS-01', email: 'supervisor@bbkhit-kaltim.go.id', role: 'Supervisor' }
       });
-      if (!res.success) throw new Error(res.message);
+      if (!res || !res.success) throw new Error((res && res.message) || 'Gagal menyimpan review');
 
       closeReviewModal();
       await loadResults();
@@ -144,6 +154,9 @@ if (reviewForm) {
     } catch (err) {
       alert(err.message);
       setStatus('Gagal menyimpan review');
+    } finally {
+      isSavingReview = false;
+      if (submitBtn) submitBtn.disabled = false;
     }
   });
 }
@@ -160,12 +173,17 @@ if (excelFileInput) {
     parsedSheetsPayload = {};
     const summaryText = [];
 
-    window.APP_CONFIG.sheets.forEach(sheetName => {
+    const cfg = window.APP_CONFIG || {};
+    const targetSheets = Array.isArray(cfg.sheets) ? cfg.sheets : ['DOKEL', 'DOMAS', 'EKSPOR', 'IMPOR'];
+    const headerIdx = Number(cfg.headerRowIndex || 8) - 1;
+    const dataStartIdx = Number(cfg.dataStartRowIndex || 9) - 1;
+
+    targetSheets.forEach(sheetName => {
       const ws = workbook.Sheets[sheetName];
       if (!ws) return;
       const matrix = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
-      const headers = matrix[window.APP_CONFIG.headerRowIndex - 1] || [];
-      const dataRows = matrix.slice(window.APP_CONFIG.dataStartRowIndex - 1);
+      const headers = matrix[headerIdx] || [];
+      const dataRows = matrix.slice(dataStartIdx);
 
       const mapped = dataRows.map((row, i) => {
         const obj = { item_seq: i + 1 };
@@ -203,22 +221,27 @@ if (excelFileInput) {
 const btnProcessUpload = document.getElementById('btnProcessUpload');
 if (btnProcessUpload) {
   btnProcessUpload.addEventListener('click', async () => {
+    if (isUploadingProcess) return;
+    if (!Object.keys(parsedSheetsPayload).length) {
+      alert('Pilih file .xlsx dengan sheet DOKEL, DOMAS, EKSPOR, atau IMPOR terlebih dahulu.');
+      return;
+    }
+
+    isUploadingProcess = true;
+    btnProcessUpload.disabled = true;
+
     try {
-      if (!Object.keys(parsedSheetsPayload).length) {
-        alert('Pilih file .xlsx dengan sheet DOKEL, DOMAS, EKSPOR, atau IMPOR terlebih dahulu.');
-        return;
-      }
       setStatus('Mengunggah data dan menjalankan validasi...');
       const upRes = await ApiClient.call('upload_excel', {
         fileName: currentFileName,
         sheets: parsedSheetsPayload
       });
-      if (!upRes.success) throw new Error(upRes.message);
+      if (!upRes || !upRes.success) throw new Error((upRes && upRes.message) || 'Gagal mengunggah data');
 
       const valRes = await ApiClient.call('run_validation', {
         batch_id: upRes.data.batch_id
       });
-      if (!valRes.success) throw new Error(valRes.message);
+      if (!valRes || !valRes.success) throw new Error((valRes && valRes.message) || 'Gagal menjalankan validasi');
 
       await loadResults();
       const dashTab = document.querySelector('[data-tab="dashboard"]');
@@ -227,6 +250,9 @@ if (btnProcessUpload) {
     } catch (err) {
       alert(err.message);
       setStatus('Gagal memproses');
+    } finally {
+      isUploadingProcess = false;
+      btnProcessUpload.disabled = false;
     }
   });
 }
@@ -234,13 +260,21 @@ if (btnProcessUpload) {
 const btnInitDb = document.getElementById('btnInitDb');
 if (btnInitDb) {
   btnInitDb.addEventListener('click', async () => {
+    if (isInitializingDb) return;
+    isInitializingDb = true;
+    btnInitDb.disabled = true;
+
     try {
       setStatus('Menginisialisasi 20 worksheet database...');
       const res = await ApiClient.call('init_db', {});
-      if (!res.success) throw new Error(res.message);
+      if (!res || !res.success) throw new Error((res && res.message) || 'Gagal menginisialisasi database');
       setStatus(`Database siap (${res.data.initialized_sheets} worksheet).`);
     } catch (err) {
       alert(err.message);
+      setStatus('Gagal inisialisasi database');
+    } finally {
+      isInitializingDb = false;
+      btnInitDb.disabled = false;
     }
   });
 }
@@ -285,7 +319,7 @@ if (btnExportPdf) {
 
 async function loadResults() {
   const res = await ApiClient.call('get_results', {}, 'GET');
-  if (!res || !res.success) return;
+  if (!res || !res.success || !res.data) return;
   latestResults = res.data.items || [];
 
   let hijau = 0;
