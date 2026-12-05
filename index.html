@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>KARANTINA CHECK — BBKHIT Kalimantan Timur</title>
+  <link rel="stylesheet" href="assets/css/main.css" />
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
+</head>
+<body>
+  <aside class="sidebar">
+    <h2>KARANTINA CHECK</h2>
+    <p>BBKHIT Kalimantan Timur<br/>PMK No. 27 Tahun 2024</p>
+    <button class="nav-btn active" data-tab="dashboard">Dashboard &amp; Hasil</button>
+    <button class="nav-btn" data-tab="upload">Upload Excel (.xlsx)</button>
+  </aside>
+
+  <main class="main">
+    <div class="topbar">
+      <div>
+        <h1 style="font-size:1.25rem;">Validasi Klasifikasi &amp; Tarif PNBP Karantina Tumbuhan</h1>
+        <small id="statusInfo" style="color:#64748B;">Siap digunakan</small>
+      </div>
+      <div>
+        <button class="btn btn-secondary" id="btnExportPdf" style="margin-right:6px;">Export PDF</button>
+        <button class="btn" id="btnExportXlsx" style="margin-right:6px;">Export Excel</button>
+        <button class="btn btn-secondary" id="btnInitDb">Init DB</button>
+      </div>
+    </div>
+
+    <div class="kpi-grid">
+      <div class="card"><div class="kpi-title">Total Diperiksa</div><div class="kpi-val" id="kpiTotal">0</div></div>
+      <div class="card"><div class="kpi-title">Sesuai (Hijau)</div><div class="kpi-val" style="color:#16A34A;" id="kpiHijau">0</div></div>
+      <div class="card"><div class="kpi-title">Tidak Sesuai (Merah)</div><div class="kpi-val" style="color:#DC2626;" id="kpiMerah">0</div></div>
+      <div class="card"><div class="kpi-title">Perlu Review (Kuning)</div><div class="kpi-val" style="color:#D97706;" id="kpiKuning">0</div></div>
+    </div>
+
+    <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap:16px; margin-bottom:20px;">
+      <div class="card">
+        <h3 style="margin-bottom:8px; font-size:0.95rem;">Ringkasan Status Validasi</h3>
+        <canvas id="statusChart" height="150"></canvas>
+      </div>
+      <div class="card">
+        <h3 style="margin-bottom:8px; font-size:0.95rem;">Sebaran Data per Worksheet</h3>
+        <canvas id="sheetChart" height="150"></canvas>
+      </div>
+    </div>
+
+    <section id="tab-upload" class="card" style="display:none; margin-bottom:20px;">
+      <h3 style="margin-bottom:10px;">Upload File Operasional (DOKEL, DOMAS, EKSPOR, IMPOR)</h3>
+      <p style="font-size:0.85rem; color:#64748B; margin-bottom:12px;">
+        Sistem membaca header pada baris ke-8 dan data mulai baris ke-9 (63 kolom).
+      </p>
+      <input type="file" id="excelFileInput" accept=".xlsx" />
+      <button class="btn" id="btnProcessUpload" style="margin-left:8px;">Import &amp; Validasi</button>
+      <div id="previewArea" style="margin-top:14px; font-size:0.85rem;"></div>
+    </section>
+
+    <section id="tab-dashboard" class="card">
+      <h3>Hasil Pemeriksaan Klasifikasi &amp; Tarif</h3>
+      <table>
+        <thead>
+          <tr>
+            <th>No. Aju</th>
+            <th>Sheet</th>
+            <th>Komoditas</th>
+            <th>Rekomendasi</th>
+            <th>Tarif PMK</th>
+            <th>Estimasi PNBP</th>
+            <th>Status</th>
+            <th>Tindak Lanjut</th>
+            <th>Aksi</th>
+          </tr>
+        </thead>
+        <tbody id="resultsBody">
+          <tr><td colspan="9" style="text-align:center; color:#64748B;">Belum ada data hasil validasi.</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <div id="reviewModal" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.55); z-index:99; align-items:center; justify-content:center; padding:16px;">
+      <div class="card" style="max-width:620px; width:100%; max-height:92vh; overflow-y:auto;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+          <h3>Detail Pemeriksaan &amp; Review / Koreksi</h3>
+          <button type="button" class="btn btn-secondary" id="btnCloseModal" style="padding:4px 10px;">Tutup</button>
+        </div>
+
+        <div id="modalDetailSections" style="font-size:0.84rem; background:#F8FAFC; padding:12px; border-radius:8px; margin-bottom:12px; line-height:1.5;"></div>
+
+        <div id="modalHistoryBox" style="font-size:0.8rem; background:#F1F5F9; padding:10px; border-radius:8px; margin-bottom:12px;">
+          <strong>Riwayat Review &amp; Koreksi:</strong>
+          <div id="modalHistoryList" style="margin-top:4px; color:#334155;">Memuat...</div>
+        </div>
+
+        <form id="reviewForm">
+          <input type="hidden" id="revValidationId" />
+          <input type="hidden" id="revRecordId" />
+
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:10px;">
+            <div>
+              <label style="display:block; font-size:0.8rem; font-weight:600; margin-bottom:4px;">Status Tindak Lanjut</label>
+              <select id="revFollowupStatus" style="width:100%; padding:8px; border:1px solid #CBD5E1; border-radius:6px;">
+                <option value="Open">Open</option>
+                <option value="Under Review">Under Review</option>
+                <option value="Corrected">Corrected (Validasi Ulang)</option>
+                <option value="Approved">Approved</option>
+                <option value="Rejected">Rejected</option>
+                <option value="Escalated">Escalated</option>
+              </select>
+            </div>
+            <div>
+              <label style="display:block; font-size:0.8rem; font-weight:600; margin-bottom:4px;">Override Kategori (Opsional)</label>
+              <select id="revOverrideMovement" style="width:100%; padding:8px; border:1px solid #CBD5E1; border-radius:6px;">
+                <option value="">-- Tidak di-override --</option>
+                <option value="ANTARAREA">ANTARAREA</option>
+                <option value="EKSPOR">EKSPOR</option>
+                <option value="IMPOR">IMPOR</option>
+              </select>
+            </div>
+          </div>
+
+          <div style="display:grid; grid-template-columns:2fr 1fr 1fr; gap:10px; margin-bottom:10px;">
+            <div>
+              <label style="display:block; font-size:0.8rem; font-weight:600; margin-bottom:4px;">Koreksi Komoditas</label>
+              <input type="text" id="revCorrectedCommodity" style="width:100%; padding:8px; border:1px solid #CBD5E1; border-radius:6px;" />
+            </div>
+            <div>
+              <label style="display:block; font-size:0.8rem; font-weight:600; margin-bottom:4px;">Koreksi Volume</label>
+              <input type="number" step="any" id="revCorrectedVolume" style="width:100%; padding:8px; border:1px solid #CBD5E1; border-radius:6px;" />
+            </div>
+            <div>
+              <label style="display:block; font-size:0.8rem; font-weight:600; margin-bottom:4px;">Satuan</label>
+              <input type="text" id="revCorrectedUnit" placeholder="KG / TON / M3" style="width:100%; padding:8px; border:1px solid #CBD5E1; border-radius:6px;" />
+            </div>
+          </div>
+
+          <label style="display:block; font-size:0.8rem; font-weight:600; margin-bottom:4px;">Catatan Petugas / Dasar Regulasi</label>
+          <textarea id="revNotes" rows="3" placeholder="Tuliskan catatan pemeriksaan atau dasar koreksi..." style="width:100%; padding:8px; border:1px solid #CBD5E1; border-radius:6px; margin-bottom:12px;"></textarea>
+
+          <div style="display:flex; justify-content:flex-end; gap:8px;">
+            <button type="button" class="btn btn-secondary" id="btnCancelModal">Batal</button>
+            <button type="submit" class="btn">Simpan Review &amp; Koreksi</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </main>
+
+  <script src="config/app-config.js"></script>
+  <script src="assets/js/api.js"></script>
+  <script src="assets/js/app.js"></script>
+</body>
+</html>

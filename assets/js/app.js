@@ -1,0 +1,301 @@
+let parsedSheetsPayload = {};
+let currentFileName = '';
+let latestResults = [];
+let statusChartInstance = null;
+let sheetChartInstance = null;
+
+function setStatus(msg) {
+  document.getElementById('statusInfo').textContent = msg;
+}
+
+document.querySelectorAll('.nav-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    const tab = btn.dataset.tab;
+    document.getElementById('tab-dashboard').style.display = tab === 'dashboard' ? 'block' : 'none';
+    document.getElementById('tab-upload').style.display = tab === 'upload' ? 'block' : 'none';
+  });
+});
+
+function renderCharts(items) {
+  const counts = { HIJAU: 0, MERAH: 0, KUNING: 0, 'ABU-ABU': 0 };
+  const sheetCounts = { DOKEL: 0, DOMAS: 0, EKSPOR: 0, IMPOR: 0 };
+
+  items.forEach(it => {
+    counts[it.overall_status] = (counts[it.overall_status] || 0) + 1;
+    if (it.worksheet_source) {
+      sheetCounts[it.worksheet_source] = (sheetCounts[it.worksheet_source] || 0) + 1;
+    }
+  });
+
+  const statusCtx = document.getElementById('statusChart');
+  if (statusCtx && typeof Chart !== 'undefined') {
+    if (statusChartInstance) statusChartInstance.destroy();
+    statusChartInstance = new Chart(statusCtx, {
+      type: 'doughnut',
+      data: {
+        labels: ['Hijau (Sesuai)', 'Merah (Tidak Sesuai)', 'Kuning (Perlu Review)', 'Abu-abu'],
+        datasets: [{
+          data: [counts.HIJAU, counts.MERAH, counts.KUNING, counts['ABU-ABU']],
+          backgroundColor: ['#16A34A', '#DC2626', '#D97706', '#94A3B8']
+        }]
+      }
+    });
+  }
+
+  const sheetCtx = document.getElementById('sheetChart');
+  if (sheetCtx && typeof Chart !== 'undefined') {
+    if (sheetChartInstance) sheetChartInstance.destroy();
+    sheetChartInstance = new Chart(sheetCtx, {
+      type: 'bar',
+      data: {
+        labels: Object.keys(sheetCounts),
+        datasets: [{
+          label: 'Jumlah Record',
+          data: Object.values(sheetCounts),
+          backgroundColor: '#2563EB'
+        }]
+      },
+      options: { scales: { y: { beginAtZero: true, ticks: { precision: 0 } } } }
+    });
+  }
+}
+
+async function openReviewModal(index) {
+  const item = latestResults[index];
+  if (!item) return;
+
+  document.getElementById('revValidationId').value = item.validation_id || '';
+  document.getElementById('revRecordId').value = item.record_id || '';
+  document.getElementById('revFollowupStatus').value = item.followup_status || 'Under Review';
+  document.getElementById('revOverrideMovement').value = '';
+  document.getElementById('revCorrectedCommodity').value = item.commodity_name || '';
+  document.getElementById('revCorrectedVolume').value = item.volume || '';
+  document.getElementById('revCorrectedUnit').value = item.unit || 'KG';
+  document.getElementById('revNotes').value = item.review_notes || '';
+
+  document.getElementById('modalDetailSections').innerHTML = `
+    <div><strong>A. Data Sumber:</strong> No. Aju <code>${item.application_number || '-'}</code> | Sheet: <strong>${item.worksheet_source || '-'}</strong> | Rute: ${item.origin_country || '-'} → ${item.destination_country || '-'} | Input: ${item.input_classification || '-'} | Vol: ${item.volume || 0} ${item.unit || ''}</div>
+    <div style="margin-top:6px;"><strong>B. Hasil Analisis:</strong> Kategori Rekomendasi <strong>${item.movement_expected || '-'}</strong> | Klasifikasi: <strong>${item.classification_expected || '-'}</strong> | Status: <span class="badge badge-${item.overall_status}">${item.overall_status}</span></div>
+    <div style="margin-top:6px;"><strong>C. Referensi PMK 27/2024:</strong> Tarif Referensi <strong>Rp${Number(item.tariff_reference || 0).toLocaleString('id-ID')}</strong> | Estimasi PNBP: <strong>Rp${Number(item.expected_pnbp || 0).toLocaleString('id-ID')}</strong></div>
+    <div style="margin-top:6px;"><strong>D. Rekomendasi Koreksi:</strong> ${item.recommendation || '-'}</div>
+  `;
+
+  document.getElementById('modalHistoryList').innerHTML = 'Memuat riwayat...';
+  document.getElementById('reviewModal').style.display = 'flex';
+
+  try {
+    const histRes = await ApiClient.call('get_review_history', { record_id: item.record_id }, 'GET');
+    if (histRes.success) {
+      const revs = histRes.data.reviews || [];
+      const corrs = histRes.data.corrections || [];
+      const revHtml = revs.length
+        ? revs.map(r => `• [${r.followup_status}] oleh ${r.reviewed_by || '-'}: ${r.notes || '-'}`).join('<br/>')
+        : 'Belum ada catatan review.';
+      const corrHtml = corrs.length
+        ? '<br/><strong>Log Koreksi Field:</strong><br/>' + corrs.map(c => `• ${c.field_name}: "${c.old_value}" → "${c.applied_value}" (${c.corrected_by})`).join('<br/>')
+        : '';
+      document.getElementById('modalHistoryList').innerHTML = revHtml + corrHtml;
+    }
+  } catch (err) {
+    document.getElementById('modalHistoryList').textContent = 'Gagal memuat riwayat.';
+  }
+}
+
+function closeReviewModal() {
+  document.getElementById('reviewModal').style.display = 'none';
+}
+
+document.getElementById('btnCloseModal').addEventListener('click', closeReviewModal);
+document.getElementById('btnCancelModal').addEventListener('click', closeReviewModal);
+
+document.getElementById('reviewForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try {
+    setStatus('Menyimpan review & koreksi...');
+    const res = await ApiClient.call('save_review', {
+      validation_id: document.getElementById('revValidationId').value,
+      record_id: document.getElementById('revRecordId').value,
+      followup_status: document.getElementById('revFollowupStatus').value,
+      override_movement: document.getElementById('revOverrideMovement').value,
+      corrected_commodity: document.getElementById('revCorrectedCommodity').value.trim(),
+      corrected_volume: document.getElementById('revCorrectedVolume').value,
+      corrected_unit: document.getElementById('revCorrectedUnit').value.trim(),
+      notes: document.getElementById('revNotes').value.trim(),
+      user: { user_id: 'PETUGAS-01', email: 'supervisor@bbkhit-kaltim.go.id', role: 'Supervisor' }
+    });
+    if (!res.success) throw new Error(res.message);
+
+    closeReviewModal();
+    await loadResults();
+    setStatus(`Tersimpan (${res.data.review_id} • ${res.data.followup_status}).`);
+  } catch (err) {
+    alert(err.message);
+    setStatus('Gagal menyimpan review');
+  }
+});
+
+document.getElementById('excelFileInput').addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  currentFileName = file.name;
+
+  const buffer = await file.arrayBuffer();
+  const workbook = XLSX.read(buffer, { type: 'array' });
+  parsedSheetsPayload = {};
+  let summaryText = [];
+
+  window.APP_CONFIG.sheets.forEach(sheetName => {
+    const ws = workbook.Sheets[sheetName];
+    if (!ws) return;
+    const matrix = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
+    const headers = matrix[window.APP_CONFIG.headerRowIndex - 1] || [];
+    const dataRows = matrix.slice(window.APP_CONFIG.dataStartRowIndex - 1);
+
+    const mapped = dataRows.map((row, i) => {
+      const obj = { item_seq: i + 1 };
+      headers.forEach((h, cIdx) => {
+        if (h) obj[String(h).trim()] = row[cIdx];
+      });
+      obj.application_number = obj['No. Aju'] || obj['Nomor Pengajuan'] || obj['NO_AJU'] || row[1] || '';
+      obj.application_date = obj['Tanggal'] || obj['Tgl Pengajuan'] || row[2] || '';
+      obj.origin_country = obj['Negara Asal'] || row[5] || '';
+      obj.origin_region = obj['Daerah Asal'] || row[6] || '';
+      obj.destination_country = obj['Negara Tujuan'] || row[7] || '';
+      obj.destination_region = obj['Daerah Tujuan'] || row[8] || '';
+      obj.input_classification = obj['Klasifikasi'] || obj['Kategori'] || row[10] || '';
+      obj.commodity_name = obj['Komoditas'] || obj['Nama Komoditas'] || row[11] || '';
+      obj.hs_code = obj['Kode HS'] || obj['HS Code'] || row[12] || '';
+      obj.net_weight = obj['Netto'] || obj['Berat Bersih'] || row[15] || 0;
+      obj.volume = obj['Volume'] || row[16] || 0;
+      obj.unit = obj['Satuan'] || row[17] || 'KG';
+      obj.goods_value = obj['Harga Barang'] || obj['Nilai Barang'] || row[18] || 0;
+      obj.actual_tariff = obj['Tarif Aktual'] || obj['PNBP Aktual'] || '';
+      return obj;
+    }).filter(r => r.application_number || r.commodity_name);
+
+    parsedSheetsPayload[sheetName] = mapped;
+    summaryText.push(`${sheetName}: ${mapped.length} baris (kolom header: ${headers.length})`);
+  });
+
+  document.getElementById('previewArea').innerHTML = `<strong>File:</strong> ${file.name}<br/>${summaryText.join(' | ')}`;
+});
+
+document.getElementById('btnProcessUpload').addEventListener('click', async () => {
+  try {
+    if (!Object.keys(parsedSheetsPayload).length) {
+      alert('Pilih file .xlsx dengan sheet DOKEL, DOMAS, EKSPOR, atau IMPOR terlebih dahulu.');
+      return;
+    }
+    setStatus('Mengunggah data dan menjalankan validasi...');
+    const upRes = await ApiClient.call('upload_excel', {
+      fileName: currentFileName,
+      sheets: parsedSheetsPayload
+    });
+    if (!upRes.success) throw new Error(upRes.message);
+
+    const valRes = await ApiClient.call('run_validation', {
+      batch_id: upRes.data.batch_id
+    });
+    if (!valRes.success) throw new Error(valRes.message);
+
+    await loadResults();
+    document.querySelector('[data-tab="dashboard"]').click();
+    setStatus(`Selesai validasi batch ${upRes.data.batch_id}`);
+  } catch (err) {
+    alert(err.message);
+    setStatus('Gagal memproses');
+  }
+});
+
+document.getElementById('btnInitDb').addEventListener('click', async () => {
+  try {
+    setStatus('Menginisialisasi 20 worksheet database...');
+    const res = await ApiClient.call('init_db', {});
+    if (!res.success) throw new Error(res.message);
+    setStatus(`Database siap (${res.data.initialized_sheets} worksheet).`);
+  } catch (err) {
+    alert(err.message);
+  }
+});
+
+document.getElementById('btnExportXlsx').addEventListener('click', () => {
+  if (!latestResults.length) return alert('Belum ada data untuk diekspor.');
+  const ws = XLSX.utils.json_to_sheet(latestResults);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Hasil_Validasi');
+  XLSX.writeFile(wb, 'KARANTINA_CHECK_Hasil_Validasi.xlsx');
+});
+
+document.getElementById('btnExportPdf').addEventListener('click', () => {
+  if (!latestResults.length) return alert('Belum ada data untuk diekspor ke PDF.');
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ orientation: 'landscape' });
+
+  doc.setFontSize(14);
+  doc.text('LAPORAN VALIDASI KLASIFIKASI & TARIF PNBP — KARANTINA CHECK', 14, 15);
+  doc.setFontSize(9);
+  doc.text('BBKHIT Kalimantan Timur • Acuan: PMK No. 27 Tahun 2024', 14, 21);
+
+  let y = 30;
+  latestResults.forEach((it, idx) => {
+    const line = `${idx + 1}. [${it.overall_status}] ${it.application_number || '-'} | ${it.worksheet_source || '-'} | ${it.commodity_name || '-'} | Rekom: ${it.movement_expected || '-'} | PNBP: Rp${Number(it.expected_pnbp || 0).toLocaleString('id-ID')} | Tindak Lanjut: ${it.followup_status || 'Open'}`;
+    doc.text(line, 14, y);
+    y += 6;
+    if (y > 190) {
+      doc.addPage();
+      y = 20;
+    }
+  });
+
+  doc.save('KARANTINA_CHECK_Laporan_Validasi.pdf');
+});
+
+async function loadResults() {
+  const res = await ApiClient.call('get_results', {}, 'GET');
+  if (!res.success) return;
+  latestResults = res.data.items || [];
+
+  let hijau = 0, merah = 0, kuning = 0;
+  const tbody = document.getElementById('resultsBody');
+  tbody.innerHTML = '';
+
+  latestResults.forEach((item, idx) => {
+    if (item.overall_status === 'HIJAU') hijau++;
+    else if (item.overall_status === 'MERAH') merah++;
+    else kuning++;
+
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td>${item.application_number || '-'}</td>
+      <td>${item.worksheet_source || '-'}</td>
+      <td>${item.commodity_name || '-'}</td>
+      <td>${item.movement_expected || '-'}</td>
+      <td>Rp${Number(item.tariff_reference || 0).toLocaleString('id-ID')}</td>
+      <td>Rp${Number(item.expected_pnbp || 0).toLocaleString('id-ID')}</td>
+      <td><span class="badge badge-${item.overall_status}">${item.overall_status}</span></td>
+      <td><strong>${item.followup_status || 'Open'}</strong></td>
+      <td><button class="btn" style="padding:5px 10px; font-size:0.78rem;" onclick="openReviewModal(${idx})">Detail &amp; Review</button></td>
+    `;
+    tbody.appendChild(tr);
+  });
+
+  document.getElementById('kpiTotal').textContent = latestResults.length;
+  document.getElementById('kpiHijau').textContent = hijau;
+  document.getElementById('kpiMerah').textContent = merah;
+  document.getElementById('kpiKuning').textContent = kuning;
+
+  renderCharts(latestResults);
+}
+
+loadResults().catch(() => {});
+```[cite: 1, 2]
+
+---
+
+## Ringkasan Perubahan dari Versi Awal
+- **Backend (`ReviewService.gs` & `Router.gs`):** Menambahkan `saveReviewAndCorrection` dan `getReviewHistory`, dukungan 6 status tindak lanjut (`Open`, `Under Review`, `Corrected`, `Approved`, `Rejected`, `Escalated`), validasi hak akses persetujuan (`Supervisor`/`Admin`/`Super Admin`), pencatatan ke `REVIEW_ACTIONS`, `CORRECTION_LOGS`, dan `AUDIT_LOGS`, serta *re-validation* otomatis saat koreksi/override dilakukan[cite: 1].
+- **Frontend (`index.html`, `assets/js/app.js`, `assets/css/main.css`):** Menambahkan grafik *Chart.js* (status validasi & sebaran per worksheet), ekspor PDF dengan *jsPDF* selain ekspor Excel, serta modal 4 bagian detail pemeriksaan + riwayat log + form review/koreksi[cite: 1].
+
+Apakah Anda ingin menambahkan **filter pencarian tabel** atau **pengelolaan master tarif & master komoditas** pada antarmuka web ini?
