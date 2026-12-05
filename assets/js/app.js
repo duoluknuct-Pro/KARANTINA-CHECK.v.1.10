@@ -333,6 +333,3 @@ async function loadResults() {
 }
 
 loadResults().catch(() => {});
-```[cite: 5]
-
-Setelah file `app.js` ini disimpan, silakan uji buka halaman di browser lalu beri tahu apakah masih ada error di Console atau jika Anda ingin lanjut menambah fitur filter tabel / master data.
