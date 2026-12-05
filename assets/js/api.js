@@ -1,7 +1,7 @@
 const ApiClient = {
   async call(action, payload = {}, method = 'POST') {
     const url = window.APP_CONFIG.apiUrl;
-    if (!url || url.includes('GANTI_DEPLOYMENT_ID')) {
+    if (!url || url.includes('https://script.google.com/macros/s/AKfycbwtIo3oop4rH1VPw_UEZCt9gmKoRQf7922UMAGsWTi2rWZpBt_X1zfZfOGCB8oPVZerwg/exec')) {
       throw new Error('URL Google Apps Script belum diatur di config/app-config.js');
     }
 
