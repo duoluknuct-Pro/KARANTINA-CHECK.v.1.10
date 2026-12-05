@@ -291,11 +291,3 @@ async function loadResults() {
 
 loadResults().catch(() => {});
 ```[cite: 1, 2]
-
----
-
-## Ringkasan Perubahan dari Versi Awal
-- **Backend (`ReviewService.gs` & `Router.gs`):** Menambahkan `saveReviewAndCorrection` dan `getReviewHistory`, dukungan 6 status tindak lanjut (`Open`, `Under Review`, `Corrected`, `Approved`, `Rejected`, `Escalated`), validasi hak akses persetujuan (`Supervisor`/`Admin`/`Super Admin`), pencatatan ke `REVIEW_ACTIONS`, `CORRECTION_LOGS`, dan `AUDIT_LOGS`, serta *re-validation* otomatis saat koreksi/override dilakukan[cite: 1].
-- **Frontend (`index.html`, `assets/js/app.js`, `assets/css/main.css`):** Menambahkan grafik *Chart.js* (status validasi & sebaran per worksheet), ekspor PDF dengan *jsPDF* selain ekspor Excel, serta modal 4 bagian detail pemeriksaan + riwayat log + form review/koreksi[cite: 1].
-
-Apakah Anda ingin menambahkan **filter pencarian tabel** atau **pengelolaan master tarif & master komoditas** pada antarmuka web ini?
