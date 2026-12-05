@@ -318,52 +318,61 @@ if (btnExportPdf) {
 }
 
 async function loadResults() {
-  const res = await ApiClient.call('get_results', {}, 'GET');
-  if (!res || !res.success || !res.data) return;
-  latestResults = res.data.items || [];
+  setStatus('Memuat hasil validasi...');
+  try {
+    const res = await ApiClient.call('get_results', {}, 'GET');
+    if (!res || !res.success || !res.data) {
+      setStatus('Siap');
+      return;
+    }
+    latestResults = res.data.items || [];
 
-  let hijau = 0;
-  let merah = 0;
-  let kuning = 0;
-  const tbody = document.getElementById('resultsBody');
-  if (tbody) {
-    tbody.innerHTML = '';
+    let hijau = 0;
+    let merah = 0;
+    let kuning = 0;
+    const tbody = document.getElementById('resultsBody');
+    if (tbody) {
+      tbody.innerHTML = '';
 
-    latestResults.forEach((item, idx) => {
-      if (item.overall_status === 'HIJAU') hijau++;
-      else if (item.overall_status === 'MERAH') merah++;
-      else kuning++;
+      latestResults.forEach((item, idx) => {
+        if (item.overall_status === 'HIJAU') hijau++;
+        else if (item.overall_status === 'MERAH') merah++;
+        else kuning++;
 
-      const lookupKey = item.record_id || item.validation_id || idx;
-      const safeKey = typeof lookupKey === 'number' ? lookupKey : `'${String(lookupKey).replace(/'/g, "\\'")}'`;
+        const lookupKey = item.record_id || item.validation_id || idx;
+        const safeKey = typeof lookupKey === 'number' ? lookupKey : `'${String(lookupKey).replace(/'/g, "\\'")}'`;
 
-      const tr = document.createElement('tr');
-      tr.innerHTML = `
-        <td>${item.application_number || '-'}</td>
-        <td>${item.worksheet_source || '-'}</td>
-        <td>${item.commodity_name || '-'}</td>
-        <td>${item.movement_expected || '-'}</td>
-        <td>Rp${Number(item.tariff_reference || 0).toLocaleString('id-ID')}</td>
-        <td>Rp${Number(item.expected_pnbp || 0).toLocaleString('id-ID')}</td>
-        <td><span class="badge badge-${item.overall_status}">${item.overall_status}</span></td>
-        <td><strong>${item.followup_status || 'Open'}</strong></td>
-        <td><button class="btn" style="padding:5px 10px; font-size:0.78rem;" onclick="openReviewModal(${safeKey})">Detail &amp; Review</button></td>
-      `;
-      tbody.appendChild(tr);
-    });
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+          <td>${item.application_number || '-'}</td>
+          <td>${item.worksheet_source || '-'}</td>
+          <td>${item.commodity_name || '-'}</td>
+          <td>${item.movement_expected || '-'}</td>
+          <td>Rp${Number(item.tariff_reference || 0).toLocaleString('id-ID')}</td>
+          <td>Rp${Number(item.expected_pnbp || 0).toLocaleString('id-ID')}</td>
+          <td><span class="badge badge-${item.overall_status}">${item.overall_status}</span></td>
+          <td><strong>${item.followup_status || 'Open'}</strong></td>
+          <td><button class="btn" style="padding:5px 10px; font-size:0.78rem;" onclick="openReviewModal(${safeKey})">Detail &amp; Review</button></td>
+        `;
+        tbody.appendChild(tr);
+      });
+    }
+
+    const kpiTotal = document.getElementById('kpiTotal');
+    const kpiHijau = document.getElementById('kpiHijau');
+    const kpiMerah = document.getElementById('kpiMerah');
+    const kpiKuning = document.getElementById('kpiKuning');
+
+    if (kpiTotal) kpiTotal.textContent = latestResults.length;
+    if (kpiHijau) kpiHijau.textContent = hijau;
+    if (kpiMerah) kpiMerah.textContent = merah;
+    if (kpiKuning) kpiKuning.textContent = kuning;
+
+    renderCharts(latestResults);
+    setStatus(`Siap (${latestResults.length} data dimuat).`);
+  } catch (err) {
+    setStatus('Gagal memuat data awal');
   }
-
-  const kpiTotal = document.getElementById('kpiTotal');
-  const kpiHijau = document.getElementById('kpiHijau');
-  const kpiMerah = document.getElementById('kpiMerah');
-  const kpiKuning = document.getElementById('kpiKuning');
-
-  if (kpiTotal) kpiTotal.textContent = latestResults.length;
-  if (kpiHijau) kpiHijau.textContent = hijau;
-  if (kpiMerah) kpiMerah.textContent = merah;
-  if (kpiKuning) kpiKuning.textContent = kuning;
-
-  renderCharts(latestResults);
 }
 
 loadResults().catch(() => {});
