@@ -1,13 +1,18 @@
 const ApiClient = {
   async call(action, payload = {}, method = 'POST') {
-    const url = window.APP_CONFIG.apiUrl;
-    if (!url || url.includes('https://script.google.com/macros/s/AKfycbwtIo3oop4rH1VPw_UEZCt9gmKoRQf7922UMAGsWTi2rWZpBt_X1zfZfOGCB8oPVZerwg/exec')) {
+    const cfg = window.APP_CONFIG || {};
+    const url = (cfg.apiUrl || '').trim();
+
+    if (!url || url.includes('PASTE_WEB_APP_URL_HERE') || url.includes('YOUR_DEPLOYMENT_ID')) {
       throw new Error('URL Google Apps Script belum diatur di config/app-config.js');
     }
 
     if (method === 'GET') {
       const qs = new URLSearchParams(Object.assign({ action }, payload)).toString();
       const res = await fetch(`${url}?${qs}`);
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status} saat menghubungi server.`);
+      }
       return await res.json();
     }
 
@@ -16,6 +21,9 @@ const ApiClient = {
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
       body: JSON.stringify(Object.assign({ action }, payload))
     });
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status} saat mengirim data ke server.`);
+    }
     return await res.json();
   }
 };
